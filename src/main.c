@@ -21,23 +21,27 @@
 
 #define DEFAULT_DOWNSAMPLE (-1)
 #define MAX_ASCII_RES 1024
+#define MAX_DOWNSAMPLE_HEIGHT (MAX_ASCII_RES * 16)
+#define MAX_DOWNSAMPLE_WIDTH (MAX_ASCII_RES * 8)
 #define MAX_ASCII_THRESHOLD 128
 #define WIDE_BIAS_CLAMP 1000
 #define INK_BIAS_CLAMP 20
 
-#define STEPS "13"
+#define STEPS_V "13"
+#define STEPS "8"
+
 #define MAX_READABLE_UTF 210041
 
 #define FIND_ITERATIONS 1000
 
 #define BENCHMARK(_label, _call) \
     do { \
-        if (visualize_steps) {\
+        if (!silent) {\
             struct timespec _step_start, _step_end; \
             clock_gettime(CLOCK_MONOTONIC, &_step_start); \
             _call; \
             clock_gettime(CLOCK_MONOTONIC, &_step_end); \
-            if (!silent) fprintf(stderr, "%-80s %7.2lf ms\n", _label, get_time_diff_ms(_step_start, _step_end)); \
+            fprintf(stderr, "%-80s %7.2lf ms\n", _label, get_time_diff_ms(_step_start, _step_end)); \
         }\
         else {\
             _call;\
@@ -138,6 +142,18 @@ static int parse_long(const char* str, long* out) {
     return 0;
 }
 
+static char** generate_prefixes(const char *steps, int zero_padding) {
+    long steps_i;
+    parse_long(steps, &steps_i);
+    char** ptr = malloc(steps_i * sizeof(char *));
+    for (int i = 0; i < steps_i; i++) {
+        char **nested_ptr = &ptr[i];
+        *nested_ptr = malloc(4 * 4);
+        snprintf(*nested_ptr, 4 * 4, "[%0*d/", zero_padding, i + 1);
+    }
+    return ptr;
+}
+
 static int test_path_in(const char* path) {
     FILE* f = fopen(path, "rb");
     if (f == NULL) {
@@ -173,9 +189,9 @@ static CmdArg parse_argument(const char* arg) {
     if (!strcmp(arg, "--k-means-colors") || !strcmp(arg, "-c")) return K_MEANS_TRG_COLORS;
     if (!strcmp(arg, "--denoise-radius") || !strcmp(arg, "-r")) return DENOISE_RADIUS;
     if (!strcmp(arg, "--ascii-threshold") || !strcmp(arg, "-t")) return ASCII_THRESHOLD;
-    if (!strcmp(arg, "--ink-bias") || !strcmp(arg, "-b")) return INK_BIAS;
+    if (!strcmp(arg, "--ink-bias") || !strcmp(arg, "-ib")) return INK_BIAS;
     if (!strcmp(arg, "--exclude-wide") || !strcmp(arg, "-ew")) return USE_WIDE;
-    if (!strcmp(arg, "--wide-bias")) return WIDE_BIAS;
+    if (!strcmp(arg, "--wide-bias") || !strcmp(arg, "-wb")) return WIDE_BIAS;
 
     if (!strcmp(arg, "--non-strict-downsample") || !strcmp(arg, "-nd")) return NON_STRICT;
     if (!strcmp(arg, "--visualize-steps") || !strcmp(arg, "-v")) return VISUALIZE_STEPS;
@@ -191,8 +207,8 @@ static void print_help(void) {
     printf("glyph matching.\n\n");
 
     printf("Defaults:\n");
-    printf("  --ascii-res 300 100          --downsample-res <input>   --k-means-colors 4\n");
-    printf("  --denoise-radius 3           --ascii-threshold 8        --ink-bias 0\n");
+    printf("  --ascii-res 200 100          --downsample-res <input>   --k-means-colors 3\n");
+    printf("  --denoise-radius 3           --ascii-threshold 4        --ink-bias 0\n");
     printf("  --wide-bias 300              --name ASCII.txt           --glyphset (call --bg to check)\n");
     printf("  --output-dir none (stdout)   --exclude-wide off         --non-strict-downsample off\n");
     printf("  --visualize-steps off        --silent off\n\n");
@@ -201,23 +217,24 @@ static void print_help(void) {
     printf("  -i, --input <path>            Input image path (required, any stb_image format:\n");
     printf("                                JPEG, PNG, BMP, GIF, TGA, PSD, HDR, PIC, PNM)\n");
     printf("  -o, --output-dir <dir>        Directory for the ASCII file and debug dumps (default: ./).\n");
-    printf("                                Without this option the ASCII art is printed to stdout\n");
-    printf("                                and --name is ignored\n");
-    printf("  -n, --name <file>             Output file name inside --output-dir (default: ASCII.txt)\n");
+    printf("                                Without -o or -n the ASCII art is printed to stdout\n");
+    printf("  -n, --name <file>             Output file name (default: ASCII.txt). Writes to --output-dir\n");
+    printf("                                (or ./ if -o is not set) instead of stdout\n");
     printf("  -g, --glyphset <path>         UTF-8 text file with the glyphs to match against\n");
     printf("                                (default: built-in set of %zu glyphs).\n", DEFAULT_GLYPHS_LENGTH);
     printf("                                Spaces, tabs and newlines are ignored, duplicates are removed.\n\n");
 
     printf("Pipeline tuning:\n");
-    printf("  -a, --ascii-res <w> <h>       ASCII grid size in characters (default: 300x100, max: %dx%d).\n",
+    printf("  -a, --ascii-res <w> <h>       ASCII grid size in characters (default: 200x100, max: %dx%d).\n",
            MAX_ASCII_RES, MAX_ASCII_RES);
     printf("                                Each character cell is %dx%d px in full-res space\n", PWD, PHD);
-    printf("  -d, --downsample-res <w> <h>  Pre-quantization working resolution (default: input image res).\n");
+    printf("  -d, --downsample-res <w> <h>  Pre-quantization working resolution (default: input image res, max: "
+           "%dx%d).\n", MAX_DOWNSAMPLE_WIDTH, MAX_DOWNSAMPLE_HEIGHT);
     printf("                                Clamped with a warning if larger than input or ASCII grid\n");
     printf("  -nd, --non-strict-downsample  Do not clamp --downsample-res: allow upscaling beyond the input\n");
     printf("                                and the ASCII grid. Slower, uses more memory, adds no detail\n");
     printf("                                but can be used to tune denoise more precisely\n");
-    printf("  -c, --k-means-colors <n>      Number of palette clusters (2-64, default: 4, recommended: 2-8)\n");
+    printf("  -c, --k-means-colors <n>      Number of palette clusters (2-64, default: 3, recommended: 2-8)\n");
     printf("  -r, --denoise-radius <n>...   Odd radii (1-%d) for cascade morphological closing (default: 3).\n",
            DENOISE_CLAMP);
     printf("                                Each radius is one pass, applied in the given order.\n");
@@ -229,21 +246,20 @@ static void print_help(void) {
     printf("                                instead of empty space (1-%d, default: 4, recommended: 3-12)\n",
            MAX_ASCII_THRESHOLD - 1);
     printf("                                near to %d value means no glyph will be chosen\n", MAX_ASCII_THRESHOLD);
-    printf("  -b, --ink-bias <n>            Biases distance transform to shift glyph density/coverage\n");
+    printf("  -ib, --ink-bias <n>           Biases distance transform to shift glyph density/coverage\n");
     printf("                                (-20..20, default: 0). Negative values favor dense,\n");
     printf("                                noisy glyphs that fill more cell area; positive values\n");
     printf("                                favor sparse, minimal glyphs\n");
     printf("  -ew, --exclude-wide           Do not use wide glyphs (they occupy two neighbouring cells,\n");
     printf("                                one half per cell). Off by default\n");
-    printf("      --wide-bias <n>           Strength of the wide-glyph bias (0..1000, default: 300).\n");
+    printf("  -wb, --wide-bias <n>          Strength of the wide-glyph bias (0..1000, default: 300).\n");
     printf("                                Tune it if wide glyphs are picked too rarely or too often\n\n");
 
     printf("Diagnostics:\n");
     printf("  -v, --visualize-steps         Export intermediate files (Downsampled.png, Quantised.png,\n");
-    printf("                                Denoised.png, Binary.pbm) to --output-dir (default: ./).\n");
-    printf("                                Stage timings are also printed to stderr unless --silent is set\n");
+    printf("                                Denoised.png, Binary.pbm) to --output-dir (default: ./)\n");
     printf("  -S, --silent                  Suppress warnings and stage timings (errors are still printed,\n");
-    printf("                                the ASCII output is not affected)\n");
+    printf("                                the ASCII output to stdout is not affected)\n");
     printf("  -h, --help                    Show this help message and exit\n\n");
     printf("  -bg, --builtin-glyphset       Show built-in set of %zu glyphs\n\n", DEFAULT_GLYPHS_LENGTH);
 
@@ -512,11 +528,11 @@ int main(int argc, char* argv[]) {
     const char* name = "ASCII.txt";
     const char* denoise_args = "";
 
-    long ascii_w = 300;
+    long ascii_w = 200;
     long ascii_h = 100;
     long downsample_w = DEFAULT_DOWNSAMPLE;
     long downsample_h = DEFAULT_DOWNSAMPLE;
-    long k_means_colors = 4;
+    long k_means_colors = 3;
     long k_means_iters = 10;
     long k_means_stride = 8;
     long ascii_threshold = 4;
@@ -528,11 +544,12 @@ int main(int argc, char* argv[]) {
     int vals_cnt = 1;
 
     int visualize_steps = 0;
-    int output = 0;
+    int use_output = 0;
     int glyphset = 0;
     int non_strict = 0;
     int silent = 0;
     int use_wide = 1;
+    int use_name = 0;
 
     AsciiCtx ctx = {.wide_cnt = 0, .narrow_cnt = 0};
     struct timespec total_start, total_end;
@@ -595,7 +612,7 @@ int main(int argc, char* argv[]) {
             if (!tets_path_out(output_path)) {
                 return 1;
             }
-            output = 1;
+            use_output = 1;
             break;
 
         case NAME:
@@ -604,6 +621,7 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             name = argv[i];
+            use_name = 1;
             if (!strcmp(argv[i], "")) {
                 fprintf(stderr, "[Error] --name can not be empty.\n");
                 return 1;
@@ -630,6 +648,11 @@ int main(int argc, char* argv[]) {
             if (parse_long(argv[++i], &downsample_w) || parse_long(argv[++i], &downsample_h) || downsample_w <= 0
                 || downsample_h <= 0) {
                 fprintf(stderr, "[Error] Invalid dimensions for --downsample-res.\n");
+                return 1;
+            }
+            if (downsample_w > MAX_DOWNSAMPLE_WIDTH || downsample_h > MAX_DOWNSAMPLE_HEIGHT) {
+                fprintf(stderr, "[Error] Crazy? Downsample res value exceeds maximum allowed. \n"
+                        "Enter width < %d and height < %d\n", MAX_DOWNSAMPLE_WIDTH, MAX_DOWNSAMPLE_HEIGHT);
                 return 1;
             }
             break;
@@ -763,6 +786,10 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    const char* steps = visualize_steps ? STEPS_V : STEPS;
+    char** prefixes = generate_prefixes(steps, visualize_steps ? 2 : 1);
+    int prefix_index = 0;
+
     clock_gettime(CLOCK_MONOTONIC, &total_start);
 
     Image src_image;
@@ -776,13 +803,11 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (!output) name = "stdout.";
-
     resolve_resolution(&src_image, ascii_w, ascii_h, &downsample_w, &downsample_h, non_strict, silent);
 
-    if (visualize_steps && !silent) {
+    if (!silent) {
         fprintf(stderr, "%-10s %s (%dx%d)\n", "Input:", input_path, src_image.width, src_image.height);
-        fprintf(stderr, "%-10s %s\n", "Output:", output ? con_str(output_path, name) : "stdout");
+        fprintf(stderr, "%-10s %s\n", "Output:", (use_output || use_name) ? con_str(output_path, name) : "stdout");
         fprintf(stderr, "%-10s %ldx%ld chars, cell %dx%d px, full-res %ldx%ld px\n", "Grid:",
                 ascii_w, ascii_h, PWD, PHD, ascii_w * PWD, ascii_h * PHD);
         fprintf(stderr, "%-10s threshold %ld, ink bias %ld, wide glyphs %s, wide bias %ld\n", "Match:",
@@ -798,7 +823,7 @@ int main(int argc, char* argv[]) {
     char (*glyphs_storage)[5];
 
     snprintf(buf, sizeof(buf), "%s", glyphset ? glyphset_path : "built-in set");
-    BENCHMARK(con_str("[01/", con_str(con_str(STEPS, "] Select glyphs: "), buf)),
+    BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Select glyphs: "), buf)),
               int length;
               length = glyphset ? parse_glyphs_config(glyphset_path, &glyph_palette) : DEFAULT_GLYPHS_LENGTH;
               int wide_offset = glyphs_palette_create(header, tiles, &glyphs_storage, glyph_palette, length);
@@ -809,26 +834,26 @@ int main(int argc, char* argv[]) {
 
     Image downsample_image = image_create((int)downsample_w, (int)downsample_h, DESIRED_CHANNELS);
     snprintf(buf, sizeof(buf), "%dx%d -> %ldx%ld", src_image.width, src_image.height, downsample_w, downsample_h);
-    BENCHMARK(con_str("[02/", con_str(con_str(STEPS, "] Downsample: Area Average, "), buf)),
+    BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Downsample: Area Average, "), buf)),
               resample_intersection(&src_image, &downsample_image, 1));
-    BENCHMARK(con_str("[03/", con_str(con_str(STEPS, "] Visualize: "), con_str(output_path, "Downsampled.png"))),
+    if (visualize_steps) BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Visualize: "), con_str(output_path, "Downsampled.png"))),
               visualise_step(&downsample_image, con_str(output_path, "Downsampled.png"), visualize_steps));
 
     image_free(&src_image);
 
     Palette palette = palette_create(CHANNEL_VARIATIONS);
-    BENCHMARK(con_str("[04/", con_str(STEPS, "] Palette: Histogram Sampling")),
+    BENCHMARK(con_str(prefixes[prefix_index++], con_str(steps, "] Palette: Histogram Sampling")),
               build_palette(&downsample_image, &palette));
 
     Image quantized = image_create((int)downsample_w, (int)downsample_h, DESIRED_CHANNELS);
     Palette best_colors;
     snprintf(buf, sizeof(buf), "%ld colors, %ld iters, every %ldth pixel used",
              k_means_colors, k_means_iters, k_means_stride);
-    BENCHMARK(con_str("[05/", con_str(con_str(STEPS, "] K-Means: Color Quantization, "), buf)),
+    BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] K-Means: Color Quantization, "), buf)),
               best_colors = k_means_quantize(
                   &downsample_image, &quantized, &palette,
                   (int) k_means_colors, (int) k_means_iters));
-    BENCHMARK(con_str("[06/", con_str(con_str(STEPS, "] Visualize: "), con_str(output_path, "Quantised.png"))),
+    if (visualize_steps) BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Visualize: "), con_str(output_path, "Quantised.png"))),
               visualise_step(&quantized, con_str(output_path, "Quantised.png"), visualize_steps));
     pallette_free(&palette);
 
@@ -838,7 +863,7 @@ int main(int argc, char* argv[]) {
     Image* curr_denoised = NULL;
     if (*denoise_args) snprintf(buf, sizeof(buf), "%s", denoise_args);
     else snprintf(buf, sizeof(buf), "%ld", denoise_radius_vals[0]);
-    BENCHMARK(con_str("[07/", con_str(con_str(STEPS, "] Denoise: Majority filter, radii in order: "), buf)),
+    BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Denoise: Majority filter, radii in order: "), buf)),
               for (int i = 0; i < vals_cnt; i++) {
                   if (i % 2 == 0) {
                       denoise(&quantized, &denoised, (int) denoise_radius_vals[i]);
@@ -849,7 +874,7 @@ int main(int argc, char* argv[]) {
                       curr_denoised = &quantized;
                   }
               });
-    BENCHMARK(con_str("[08/", con_str(con_str(STEPS, "] Visualize: "), con_str(output_path, "Denoised.png"))),
+    if (visualize_steps) BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Visualize: "), con_str(output_path, "Denoised.png"))),
               visualise_step(curr_denoised, con_str(output_path, "Denoised.png"), visualize_steps));
 
     GlyphImage glyph_image = glyph_image_create((int)ascii_w, (int)ascii_h);
@@ -862,32 +887,35 @@ int main(int argc, char* argv[]) {
     uint8_t* data_dump = calloc(full_w * full_h, sizeof(uint8_t));
 
     FILE* f;
-    if (output) {
+    if (use_output || use_name) {
         f = fopen(con_str(output_path, name), "w");
     }
     else {
         f = stdout;
     }
+    int before_prefix_index = prefix_index;
 
     for (int color_i = 0; color_i < k_means_colors; color_i++) {
         Pixel color = best_colors.data[color_i];
 
         snprintf(buf, sizeof(buf), "%d/%ld, rgb(%d, %d, %d)", color_i + 1, k_means_colors, color.r, color.g, color.b);
-        if (visualize_steps && !silent) fprintf(stderr, "\nColor %s\n", buf);
+        if (!silent) fprintf(stderr, "Color %s\n", buf);
 
-        BENCHMARK(con_str("    [09/", con_str(STEPS, "] Blobs: Upsample + Mask + Edges")),
+        BENCHMARK(con_str(con_str("    ", prefixes[prefix_index++]), con_str(steps, "] Blobs: Upsample + Mask + Edges")),
                   to_binary_blobs(curr_denoised, data, color);
                   blobs_bilinear_resample(curr_denoised, data, data_resample, full_w, full_h);
                   blob_find_edges(data_resample, data_edges, full_w, full_h););
-        BENCHMARK(con_str("    [10/", con_str(STEPS, "] Accumulate: Binary Frame ")),
+        if (visualize_steps) BENCHMARK(con_str(con_str("    ", prefixes[prefix_index++]), con_str(steps, "] Accumulate: Binary Frame ")),
                   add_blobs(data_edges, data_dump, full_w, full_h));
-        BENCHMARK(con_str("    [11/", con_str(STEPS, "] ASCII: Compare chunks with glyphs")),
+        BENCHMARK(con_str(con_str("    ", prefixes[prefix_index++]), con_str(steps, "] ASCII: Compare chunks with glyphs")),
                   con_ctx(&ctx, to_ascii(&glyph_image, data_edges, (int) ascii_threshold, " ", ink_bias, use_wide,
                       wide_bias)));
 
         memset(data, 0, curr_denoised->width * curr_denoised->height * sizeof(uint8_t));
         memset(data_resample, 0, full_w * full_h * sizeof(uint8_t));
         memset(data_edges, 0, full_w * full_h * sizeof(uint8_t));
+
+        if (color_i != k_means_colors - 1) prefix_index = before_prefix_index;
     }
 
     free(data);
@@ -897,23 +925,23 @@ int main(int argc, char* argv[]) {
     image_free(&quantized);
     free(best_colors.data);
 
-    BENCHMARK(con_str("[12/", con_str(con_str(STEPS, "] Output: Binary Dump, "), con_str(output_path, "Binary.pbm"))),
+    if (visualize_steps) BENCHMARK(con_str(prefixes[prefix_index++], con_str(con_str(steps, "] Visualise: Binary Dump, "), con_str(output_path, "Binary.pbm"))),
               visualise_blobs(data_dump, full_w, full_h, con_str(output_path,
                   con_str("Binary", ".pbm")), visualize_steps));
 
     snprintf(buf, sizeof(buf), ", res: %ldx%ld, wide glyphs: %d, narrow glyphs: %d",
              ascii_w, ascii_h, ctx.wide_cnt, ctx.narrow_cnt);
     BENCHMARK(
-        con_str("[13/", con_str(con_str(con_str(STEPS, "] Output: "), output ? con_str(output_path, name) : "stdout"),
+        con_str(prefixes[prefix_index++], con_str(con_str(con_str(steps, "] Output: "), (use_output || use_name) ? con_str(output_path, name) : "stdout"),
             buf)),
-        r_ascii(f, glyph_image.glyphs, glyph_image.width, glyph_image.height));
+        r_ascii(f, glyph_image.glyphs, glyph_image.width, glyph_image.height);
+        fflush(f));
+
 
     clock_gettime(CLOCK_MONOTONIC, &total_end);
-    if (visualize_steps) {
-        if (!silent)
+    if (!silent) {
             fprintf(stderr,
                     "-------------------------------------------------------------------------------------------\n");
-        if (!silent)
             fprintf(stderr, "%-80s %7.2lf ms\n", "Total Pipeline Time:",
                     get_time_diff_ms(total_start, total_end));
     }

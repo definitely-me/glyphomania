@@ -30,6 +30,10 @@ It does not use brightness or "dark = dense character" logic like many ASCII con
   <img src="docs/images/ascii-misaki-and-dawg-sato.png" alt="Edge-based Unicode ASCII art of an anime character" width="409">
 </p>
 <p align="center">
+  <img src="docs/images/suro-and-boyo.jpeg" alt="input image" width="383" height="412">
+  <img src="docs/images/ascii-suro-and-boyo.png" alt="Edge-based Unicode ASCII art of an anime character" width="400" height="412">
+</p>
+<p align="center">
   <img src="docs/images/fl-chan.png" alt="input image" width="383">
   <img src="docs/images/ascii-fl-chan.png" alt="Edge-based Unicode ASCII art of an anime character" width="330">
 </p>
@@ -62,7 +66,7 @@ Glyphomania reduces the picture to a few flat-color regions and then draws only 
 
 ## How it works
 
-The program prints 13 steps when you use `--visualize-steps`. This is what they do.
+The program prints 8 steps by default (13 when you use `--visualize-steps`). This is what they do.
 
 
 - **01 Select glyphs.** The glyph set (the built-in one, or your file from `--glyphset`) is looked up in `glyph_bitmap.bin` (embedded). For every glyph it holds a distance map: an 8 x 16 grid where each number is the distance from that pixel to the nearest ink pixel of the glyph. This makes matching tolerant, because a line that is one pixel off costs only a little instead of counting as a total miss. A wide glyph covers two cells, so it is stored as a left half and a right half.
@@ -73,7 +77,7 @@ The program prints 13 steps when you use `--visualize-steps`. This is what they 
 - **09 Blobs.** Steps 09 to 11 repeat for each color, most common first. The program makes a mask of the pixels with exactly this color, scales it up to the full character grid (`width x 8` by `height x 16` pixels), and keeps only its outline: the mask pixels that touch a pixel outside the mask.
 - **10 Accumulate.** The outlines of all colors are merged into one binary image. It is used only for the `Binary.pbm` debug file.
 - **11 ASCII.** The outline image is cut into 8 x 16 cells. A cell with fewer edge pixels than `--ascii-threshold` stays empty. For the other cells the program builds the same kind of distance map as in step 01, adds `--ink-bias`, and picks the glyph with the smallest sum of absolute differences. A wide glyph wins over two narrow ones if its difference is smaller than the narrow pair's difference plus `--wide-bias`. A cell that is already filled by an earlier color is not changed, so the most common color wins where two regions meet.
-- **13 Output.** The text is written to a file in `--output-dir`, or to stdout. A wide glyph counts as two columns, so the text is exactly as wide as `--ascii-res`.
+- **13 Output.** The text is written to a file if `--output-dir` or `--name` is set, or to stdout. A wide glyph counts as two columns, so the text is exactly as wide as `--ascii-res`.
 
 - Steps 03, 06, 08 and 12 only save debug images (`Downsampled.png`, `Quantised.png`, `Denoised.png`, `Binary.pbm`) when `-v` is used.
 
@@ -137,9 +141,14 @@ You need a compiler with C23 `#embed` support (Clang 19+ or GCC 15+).
 
 ## Usage
 
-### My setup for viewing the result:
-- **micro** as a text editor
-- **GNU Unifont** as a font — highly recommended, as the program uses it for glyph matching
+### Setup for viewing the result:
+Open `tools/viewer.html` in your browser to enjoy (or not) the result. It uses GNU Unifont as a font — highly recommended, as the program uses it for glyph matching. It also has params like zoom, letter spacing, line height, weight, glow and opacity. Play around with sliders, you will get unexpectedly cool images like below.
+
+<p align="center">
+  <img src="docs/images/ascii-furina-shrunk.png" alt="Edge-based Unicode ASCII art of an anime character" width="95%">
+</p>
+
+### Examples
 
 ```sh
 glyphomania --input <path> [--ascii-res <w> <h>] [options]
@@ -175,19 +184,19 @@ glyphomania --input input.png \
 | Flag | Description |
 |------|-------------|
 | `-i`, `--input <path>` | Input image path (required). Any stb_image format: JPEG, PNG, BMP, GIF, TGA, PSD, HDR, PIC, PNM |
-| `-o`, `--output-dir <dir>` | Directory for the ASCII file and debug dumps (default: `./`). Without this option the ASCII art is printed to stdout and `--name` is ignored |
-| `-n`, `--name <file>` | Output file name inside `--output-dir` (default: `ASCII.txt`) |
+| `-o`, `--output-dir <dir>` | Directory for the ASCII file and debug dumps (default: `./`). Without `-o` or `-n` the ASCII art is printed to stdout |
+| `-n`, `--name <file>` | Output file name (default: `ASCII.txt`). Writes to `--output-dir` (or `./` if `-o` is not set) instead of stdout |
 | `-g`, `--glyphset <path>` | UTF-8 text file with the glyphs to match against (default: built-in set). Spaces, tabs and newlines are ignored, duplicates are removed |
-| `-a`, `--ascii-res <w> <h>` | ASCII grid size in characters (default: 300x100, max: 1024x1024). Each character cell is 8x16 px in full-res space |
-| `-d`, `--downsample-res <w> <h>` | Pre-quantization working resolution (default: input image res). Clamped with a warning if larger than the input or the ASCII grid |
+| `-a`, `--ascii-res <w> <h>` | ASCII grid size in characters (default: 200x100, max: 1024x1024). Each character cell is 8x16 px in full-res space |
+| `-d`, `--downsample-res <w> <h>` | Pre-quantization working resolution (default: input image res, max: 8192x16384). Clamped with a warning if larger than the input or the ASCII grid |
 | `-nd`, `--non-strict-downsample` | Do not clamp `--downsample-res`: allow upscaling beyond the input and the ASCII grid. Slower, uses more memory, adds no detail, but can be used to tune denoise more precisely |
-| `-c`, `--k-means-colors <n>` | Number of palette clusters (2-64, default: 4, recommended: 2-8) |
+| `-c`, `--k-means-colors <n>` | Number of palette clusters (2-64, default: 3, recommended: 2-8) |
 | `-r`, `--denoise-radius <n>...` | Odd values (1-99) for the denoise passes (default: 3). Each value is one pass, applied in the given order. Consumes values until the next flag (e.g. `-r 7 5 3`). Large values get slow quickly. Recommended: a decreasing cascade from 9 to 3. Value 1 changes nothing |
 | `-t`, `--ascii-threshold <n>` | Minimum edge pixels in a cell required to pick a glyph instead of empty space (1-127, default: 4, recommended: 3-12) |
-| `-b`, `--ink-bias <n>` | Biases the distance transform to shift glyph density/coverage (-20..20, default: 0). Negative values favor dense, noisy glyphs that fill more of the cell; positive values favor sparse, minimal glyphs |
+| `-ib`, `--ink-bias <n>` | Biases the distance transform to shift glyph density/coverage (-20..20, default: 0). Negative values favor dense, noisy glyphs that fill more of the cell; positive values favor sparse, minimal glyphs |
 | `-ew`, `--exclude-wide` | Do not use wide glyphs (they occupy two neighbouring cells, one half per cell). Off by default |
-| `--wide-bias <n>` | Strength of the wide-glyph bias (0..1000, default: 300). Tune it if wide glyphs are picked too rarely or too often |
-| `-v`, `--visualize-steps` | Export intermediate files (`Downsampled.png`, `Quantised.png`, `Denoised.png`, `Binary.pbm`) to `--output-dir` (default: `./`). Stage timings are also printed to stderr unless `--silent` is set |
+| `-wb`, `--wide-bias <n>` | Strength of the wide-glyph bias (0..1000, default: 300). Tune it if wide glyphs are picked too rarely or too often |
+| `-v`, `--visualize-steps` | Export intermediate files (`Downsampled.png`, `Quantised.png`, `Denoised.png`, `Binary.pbm`) to `--output-dir` (default: `./`) |
 | `-S`, `--silent` | Suppress warnings and stage timings (errors are still printed, the ASCII output is not affected) |
 | `-bg`, `--builtin-glyphset` | Show the built-in glyph set |
 | `-h`, `--help` | Show the help message|
@@ -196,7 +205,7 @@ glyphomania --input input.png \
 
 ## Tuning guide
 
-Run once with `-v` and look at `Denoised.png`. If the shapes are wrong, tune `-c`, `-r` and `-d`; the other flags will not help. If the shapes are right but the text is wrong (broken lines, too noisy, too heavy), tune `-a`, `-t`, `-b`, `-g`, `-ew` and `--wide-bias`.
+Run once with `-v` and look at `Denoised.png`. If the shapes are wrong, tune `-c`, `-r` and `-d`; the other flags will not help. If the shapes are right but the text is wrong (broken lines, too noisy, too heavy), tune `-a`, `-t`, `-ib`, `-g`, `-ew` and `-wb`.
 
 ### `-a`, `--ascii-res <w> <h>`
 
@@ -230,7 +239,7 @@ Several values run as passes, in the given order. Large to small works well, for
 
 The minimum number of edge pixels out of 128 that a cell needs to get a glyph. Lower: short and thin lines survive, but dust appears. Higher: the picture is cleaner, but thin lines can disappear or look dashed. If lines are broken, lower it. If there is dust, raise it or add denoise. Check `Binary.pbm` (with -v flag) to see 8 x 16 cells that were converted to ASCII.
 
-### `-b`, `--ink-bias <n>`
+### `-ib`, `--ink-bias <n>`
 
 Added to every distance value of a cell before matching. Positive values favor sparse glyphs (thin strokes, small marks). Negative values favor dense glyphs that fill more of the cell, which makes the result heavier. Start at `0` and move in small steps.
 
@@ -242,9 +251,9 @@ The glyph set defines the style. A small set (for example `/ \ | _ - ( ) .`) giv
 
 Every character becomes exactly one column wide.
 
-### `--wide-bias <n>`
+### `-wb`, `--wide-bias <n>`
 
-A wide glyph replaces two narrow ones when its difference is smaller than the narrow pair's difference plus this value. Higher: more wide glyphs. Lower: fewer. At `0`, a wide glyph must be strictly better than the narrow pair. There is no universal value, so change it in steps of about 100. With `-v`, the last log line shows how many wide and narrow glyphs were used.
+A wide glyph replaces two narrow ones when its difference is smaller than the narrow pair's difference plus this value. Higher: more wide glyphs. Lower: fewer. At `0`, a wide glyph must be strictly better than the narrow pair. There is no universal value, so change it in steps of about 100. The last log line shows how many wide and narrow glyphs were used.
 
 ---
 
